@@ -1,0 +1,9 @@
+{
+  "name": "turbo-msw-sigsegv-repro",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "devDependencies": {
+    "turbo": "canary"
+  },
+  "packageManager": "bun@1.3.10"
+}

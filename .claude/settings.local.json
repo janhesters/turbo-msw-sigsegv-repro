@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(find /Users/jan/dev/aidd-jan/apps/web/app -type f -name \"*.tsx\" -o -name \"*.ts\" | grep -E \"\\\\.\\(tsx|ts\\)$\" | head -30)",
+      "Bash(npm view:*)",
+      "Bash(bun --version)",
+      "Bash(npx create-react-router@latest my-react-router-app --yes 2>&1)",
+      "Bash(mkdir -p apps && mv my-react-router-app apps/web && rm -rf apps/web/node_modules apps/web/package-lock.json apps/web/Dockerfile apps/web/README.md)",
+      "Bash(bun install:*)",
+      "Bash(npx turbo:*)",
+      "Bash(ls node_modules/.bin/react-router* 2>/dev/null; ls ../../node_modules/.bin/react-router* 2>/dev/null)"
+    ]
+  }
+}

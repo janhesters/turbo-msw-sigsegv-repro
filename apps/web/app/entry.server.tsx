@@ -1,64 +1,77 @@
+import crypto from "node:crypto";
 import { PassThrough } from "node:stream";
 
-import type { AppLoadContext, EntryContext } from "react-router";
+import { contentSecurity } from "@nichtsam/helmet/content";
 import { createReadableStreamFromReadable } from "@react-router/node";
-import { ServerRouter } from "react-router";
+import { NonceProvider } from "@workspace/security/nonce-provider";
 import { isbot } from "isbot";
 import type { RenderToPipeableStreamOptions } from "react-dom/server";
 import { renderToPipeableStream } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import type { EntryContext, RouterContextProvider } from "react-router";
+import { ServerRouter } from "react-router";
 
+import { getEnv, init } from "./lib/env.server";
+import { getI18nInstance } from "./lib/i18n.server";
 import { startMockServer } from "./mocks/server";
 
-export const streamTimeout = 5_000;
+init();
+global.ENV = getEnv();
 
-let mockServerInitialized = false;
+export const streamTimeout = 5000;
 
+const oneSecond = 1000;
+const nonceLength = 16;
+const MODE = process.env.NODE_ENV ?? "development";
+
+// No guard — always call startMockServer on every request.
+// This simulates Vite module reload behavior where
+// mockServerInitialized resets and MSW gets restarted.
 async function initializeMockServer() {
-  if (mockServerInitialized) {
-    return;
-  }
-
   if (process.env.MOCKS === "true") {
     const { handlers } = await import("./mocks/handlers");
     startMockServer(handlers);
   }
-
-  mockServerInitialized = true;
 }
 
 export default async function handleRequest(
   request: Request,
   responseStatusCode: number,
   responseHeaders: Headers,
-  routerContext: EntryContext,
-  loadContext: AppLoadContext,
+  entryContext: EntryContext,
+  routerContext: RouterContextProvider,
 ) {
   await initializeMockServer();
 
-  if (request.method.toUpperCase() === "HEAD") {
-    return new Response(null, {
-      status: responseStatusCode,
-      headers: responseHeaders,
-    });
-  }
+  const nonce = crypto.randomBytes(nonceLength).toString("hex");
+  const i18n = await getI18nInstance();
 
   return new Promise((resolve, reject) => {
     let shellRendered = false;
-    let userAgent = request.headers.get("user-agent");
+    const userAgent = request.headers.get("user-agent");
 
-    let readyOption: keyof RenderToPipeableStreamOptions =
-      (userAgent && isbot(userAgent)) || routerContext.isSpaMode
+    const readyOption: keyof RenderToPipeableStreamOptions =
+      (userAgent && isbot(userAgent)) || entryContext.isSpaMode
         ? "onAllReady"
         : "onShellReady";
 
     let timeoutId: ReturnType<typeof setTimeout> | undefined = setTimeout(
       () => abort(),
-      streamTimeout + 1000,
+      streamTimeout + oneSecond,
     );
 
     const { pipe, abort } = renderToPipeableStream(
-      <ServerRouter context={routerContext} url={request.url} />,
+      <NonceProvider value={nonce}>
+        <I18nextProvider i18n={i18n}>
+          <ServerRouter
+            context={entryContext}
+            nonce={nonce}
+            url={request.url}
+          />
+        </I18nextProvider>
+      </NonceProvider>,
       {
+        nonce,
         [readyOption]() {
           shellRendered = true;
           const body = new PassThrough({
@@ -72,7 +85,29 @@ export default async function handleRequest(
 
           responseHeaders.set("Content-Type", "text/html");
 
-          pipe(body);
+          contentSecurity(responseHeaders, {
+            contentSecurityPolicy: {
+              directives: {
+                fetch: {
+                  "connect-src": [
+                    MODE === "development" ? "ws:" : undefined,
+                    "'self'",
+                  ],
+                  "font-src": ["'self'"],
+                  "frame-src": ["'self'"],
+                  "img-src": ["'self'", "data:"],
+                  "script-src": [
+                    "'strict-dynamic'",
+                    "'self'",
+                    `'nonce-${nonce}'`,
+                  ],
+                  "script-src-attr": [`'nonce-${nonce}'`],
+                },
+              },
+              reportOnly: MODE !== "production",
+            },
+            crossOriginEmbedderPolicy: false,
+          });
 
           resolve(
             new Response(stream, {
@@ -80,15 +115,16 @@ export default async function handleRequest(
               status: responseStatusCode,
             }),
           );
-        },
-        onShellError(error: unknown) {
-          reject(error);
+
+          pipe(body);
         },
         onError(error: unknown) {
-          responseStatusCode = 500;
-          if (shellRendered) {
-            console.error(error);
-          }
+          const internalServerErrorStatusCode = 500;
+          responseStatusCode = internalServerErrorStatusCode;
+          if (shellRendered) console.error(error);
+        },
+        onShellError(error: unknown) {
+          reject(error as Error);
         },
       },
     );

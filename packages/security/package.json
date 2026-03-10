@@ -1,0 +1,13 @@
+{
+  "name": "@workspace/security",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./nonce-provider": "./src/nonce-provider.tsx",
+    "./security-middleware": "./src/security-middleware.server.ts"
+  },
+  "dependencies": {
+    "react": "^19.2.4"
+  }
+}
